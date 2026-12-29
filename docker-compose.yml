@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: gomail-postgres
+    environment:
+      POSTGRES_DB: gomail
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    ports:
+      - '5434:5432'
+    volumes:
+      - ./db/data:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    networks:
+      - gomail-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d gomail']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  adminer:
+    image: adminer:latest
+    container_name: gomail-adminer
+    ports:
+      - '8081:8080'
+    depends_on:
+      - postgres
+    networks:
+      - gomail-network
+
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: gomail-app
+    environment:
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/gomail
+      SESSION_SECRET: your-secret-key-change-in-production
+      AUTH_SECRET: your-secret-key-change-in-production
+      APP_URL: http://localhost:3000
+      EMAIL_FROM: noreply@gomail.local
+      DATABASE_SSL: "false"
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gomail-network
+    restart: unless-stopped
+
+networks:
+  gomail-network:
+    driver: bridge

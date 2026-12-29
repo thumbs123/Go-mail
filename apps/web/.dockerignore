@@ -1,0 +1,9 @@
+node_modules
+.next
+dist
+out
+build
+.env
+.env.local
+.tmp-test
+npm-debug.log

@@ -1,0 +1,46 @@
+{
+  "name": "gomail",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "seed": "node scripts/seed.mjs",
+    "test:unit": "tsc --outDir .tmp-test --module commonjs --moduleResolution node --target es2020 --esModuleInterop --skipLibCheck src/lib/totp.ts src/lib/auth.ts src/lib/text-format.ts src/lib/crypto-secret.ts src/lib/rbac.ts src/lib/spreadsheet.ts src/lib/qr.ts && node --test tests/unit.test.mjs",
+    "test:integration": "node --test tests/integration.test.mjs",
+    "test:e2e": "playwright test",
+    "test": "npm run test:unit && npm run test:integration"
+  },
+  "dependencies": {
+    "next": "14.2.0",
+    "react": "^18",
+    "react-dom": "^18",
+    "clsx": "^2.1.0",
+    "tailwind-merge": "^2.2.0",
+    "class-variance-authority": "^0.7.0",
+    "lucide-react": "^0.340.0",
+    "argon2": "^0.31.0",
+    "nodemailer": "^6.9.13",
+    "pdfkit": "^0.15.0",
+    "pg": "^8.11.3",
+    "zod": "^3.22.4",
+    "date-fns": "^3.3.1"
+  },
+  "devDependencies": {
+    "typescript": "^5",
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^20",
+    "@types/nodemailer": "^6.4.15",
+    "@types/pdfkit": "^0.13.4",
+    "@types/pg": "^8.11.6",
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "postcss": "^8",
+    "tailwindcss": "^3.4.1",
+    "autoprefixer": "^10.4.19",
+    "eslint": "^8",
+    "eslint-config-next": "14.2.0"
+  }
+}

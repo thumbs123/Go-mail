@@ -1,0 +1,85 @@
+name: CI/CD Gomail
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: gomail
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d gomail"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql://postgres:password@127.0.0.1:5432/gomail
+      DATABASE_SSL: "false"
+      SESSION_SECRET: ci-test-session-secret
+      APP_URL: http://127.0.0.1:3000
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: apps/web
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck & Lint
+        working-directory: apps/web
+        run: |
+          npx tsc --noEmit
+          npm run lint
+
+      - name: Unit tests
+        working-directory: apps/web
+        run: npm run test:unit
+
+      - name: Build Next.js
+        working-directory: apps/web
+        run: npm run build
+
+      - name: Migrate & Seed Postgres
+        run: |
+          PGPASSWORD=password psql -h 127.0.0.1 -U postgres -d gomail -f db/schema.sql
+          cd apps/web && npm run seed
+
+      - name: Integration tests
+        working-directory: apps/web
+        run: |
+          PORT=3000 npm run start &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          APP_URL=http://127.0.0.1:3000 npm run test:integration
+          npx playwright install --with-deps chromium
+          APP_URL=http://127.0.0.1:3000 npm run test:e2e
+
+  docker:
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -f docker/Dockerfile -t gomail:${{ github.sha }} .
