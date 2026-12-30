@@ -20,8 +20,9 @@ export async function GET(
 
   const res = await query(
     `SELECT u.undangan_id, u.email, u.peran, u.kedaluwarsa_pada, u.diterima_pada,
-            o.nama AS organisasi_nama,
-            EXISTS(SELECT 1 FROM pengguna p WHERE LOWER(p.email) = LOWER(u.email) AND p.deleted_at IS NULL) AS sudah_punya_akun
+            o.nama AS organisasi_nama, o.status AS organisasi_status, o.deleted_at AS organisasi_deleted,
+            EXISTS(SELECT 1 FROM pengguna p WHERE LOWER(p.email) = LOWER(u.email) AND p.deleted_at IS NULL) AS sudah_punya_akun,
+            (SELECT p.is_2fa_enabled FROM pengguna p WHERE LOWER(p.email) = LOWER(u.email) AND p.deleted_at IS NULL LIMIT 1) AS requires2fa
      FROM undangan u
      JOIN organisasi o ON o.organisasi_id = u.organisasi_id
      WHERE u.token_hash = $1
@@ -40,6 +41,9 @@ export async function GET(
   if (new Date(row.kedaluwarsa_pada) < new Date()) {
     return NextResponse.json({ error: 'Undangan sudah kedaluwarsa. Minta admin mengirim ulang.' }, { status: 400 });
   }
+  if (row.organisasi_status !== 'aktif' || row.organisasi_deleted) {
+    return NextResponse.json({ error: 'Organisasi tidak aktif' }, { status: 400 });
+  }
 
   return NextResponse.json({ undangan: row });
 }
@@ -47,6 +51,7 @@ export async function GET(
 const acceptSchema = z.object({
   nama: z.string().trim().min(2, 'Nama minimal 2 karakter').max(150).optional(),
   password: z.string().min(8, 'Kata sandi minimal 8 karakter').max(128).optional(),
+  totp_code: z.string().length(6).optional(),
 });
 
 export async function POST(
@@ -71,7 +76,7 @@ export async function POST(
   const client = await getClient();
 
   let outcome:
-    | { error: string; status: 400 | 404 }
+    | { error: string; status: 400 | 401 | 404 | 429 }
     | { penggunaId: string; organisasiId: string };
 
   try {
@@ -98,7 +103,11 @@ export async function POST(
         await client.query(`SELECT set_config('app.organisasi_id', $1, true)`, [inv.organisasi_id]);
 
         const userRes = await client.query(
-          `SELECT pengguna_id, email, nama FROM pengguna WHERE LOWER(email) = LOWER($1) AND deleted_at IS NULL LIMIT 1`,
+          `SELECT pengguna_id, email, nama, password_hash, is_2fa_enabled, totp_secret,
+                  failed_login_count, session_lockout_until, is_admin_pusat
+           FROM pengguna
+           WHERE LOWER(email) = LOWER($1) AND deleted_at IS NULL
+           LIMIT 1`,
           [inv.email]
         );
 
@@ -106,9 +115,81 @@ export async function POST(
         let namaUser: string;
 
         if (userRes.rows.length > 0) {
-          penggunaId = userRes.rows[0].pengguna_id;
-          namaUser = userRes.rows[0].nama;
-          await client.query(`UPDATE pengguna SET last_login_at = NOW() WHERE pengguna_id = $1`, [penggunaId]);
+          const existingUser = userRes.rows[0];
+
+          // Reject admin_pusat from accepting org invitations
+          if (existingUser.is_admin_pusat) {
+            await client.query('ROLLBACK');
+            return NextResponse.json(
+              { error: 'Akun admin pusat tidak dapat bergabung ke organisasi' },
+              { status: 400 }
+            );
+          }
+
+          // Existing user MUST authenticate (password + 2FA if enabled)
+          if (!parsed.data.password) {
+            await client.query('ROLLBACK');
+            return NextResponse.json(
+              { error: 'Kata sandi wajib diisi untuk akun yang sudah ada' },
+              { status: 400 }
+            );
+          }
+
+          // Check lockout
+          if (existingUser.session_lockout_until && new Date(existingUser.session_lockout_until) > new Date()) {
+            await client.query('ROLLBACK');
+            return NextResponse.json(
+              { error: 'Akun terkunci sementara karena terlalu banyak percobaan gagal' },
+              { status: 429 }
+            );
+          }
+
+          // Verify password
+          const { verifyPassword } = await import('@/lib/auth');
+          const pwValid = await verifyPassword(existingUser.password_hash || '', parsed.data.password);
+          if (!pwValid) {
+            await client.query(
+              `UPDATE pengguna SET failed_login_count = failed_login_count + 1,
+               session_lockout_until = CASE WHEN failed_login_count + 1 >= 5 THEN NOW() + INTERVAL '15 minutes' ELSE session_lockout_until END
+               WHERE pengguna_id = $1`,
+              [existingUser.pengguna_id]
+            );
+            await client.query('ROLLBACK');
+            return NextResponse.json(
+              { error: 'Kata sandi salah' },
+              { status: 401 }
+            );
+          }
+
+          // Verify 2FA if enabled
+          if (existingUser.is_2fa_enabled) {
+            const totpCode = body.totp_code?.trim();
+            if (!totpCode) {
+              await client.query('ROLLBACK');
+              return NextResponse.json(
+                { error: '2FA aktif. Kode autentikator wajib diisi' },
+                { status: 400 }
+              );
+            }
+            const { verifyTotpCode } = await import('@/lib/totp');
+            const totpValid = verifyTotpCode(existingUser.totp_secret || '', totpCode, 1);
+            if (!totpValid) {
+              await client.query('ROLLBACK');
+              return NextResponse.json(
+                { error: 'Kode 2FA salah' },
+                { status: 401 }
+              );
+            }
+          }
+
+          // Reset failed attempts
+          await client.query(
+            `UPDATE pengguna SET failed_login_count = 0, session_lockout_until = NULL, last_login_at = NOW() WHERE pengguna_id = $1`,
+            [existingUser.pengguna_id]
+          );
+
+          penggunaId = existingUser.pengguna_id;
+          namaUser = existingUser.nama;
         } else {
           if (!parsed.data.nama || !parsed.data.password) {
             await client.query('ROLLBACK');

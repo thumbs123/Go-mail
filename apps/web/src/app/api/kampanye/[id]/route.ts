@@ -75,8 +75,8 @@ export async function GET(
        LEFT JOIN template_email t ON t.template_id = k.template_id
        LEFT JOIN dokumen d ON d.dokumen_id = k.dokumen_id
        LEFT JOIN impor_file i ON i.impor_id = k.impor_id
-       WHERE k.kampanye_id = $1 AND k.deleted_at IS NULL`,
-      [params.id]
+       WHERE k.kampanye_id = $1 AND k.organisasi_id = $2 AND k.deleted_at IS NULL`,
+      [params.id, user.organisasi_id]
     );
     if (kRes.rows.length === 0) return null;
 
@@ -85,9 +85,9 @@ export async function GET(
               alasan_status, jumlah_coba, terkirim_pada, dibuka_pada, diklik_pada,
               jumlah_dibuka, jumlah_diklik, updated_at
        FROM kampanye_penerima
-       WHERE kampanye_id = $1
+       WHERE kampanye_id = $1 AND organisasi_id = $2
        ORDER BY nomor_baris ASC`,
-      [params.id]
+      [params.id, user.organisasi_id]
     );
 
     return { kampanye: kRes.rows[0], penerima: pRes.rows };
@@ -178,14 +178,14 @@ export async function PATCH(
                 p.smtp_host, p.smtp_port, p.smtp_secure, p.smtp_user, p.rahasia_terenkripsi
          FROM kampanye k
          LEFT JOIN pengirim p ON p.pengirim_id = k.pengirim_id
-         WHERE k.kampanye_id = $1`,
-        [params.id]
+         WHERE k.kampanye_id = $1 AND k.organisasi_id = $2`,
+        [params.id, user.organisasi_id]
       );
       if (kRes.rows.length === 0) throw new Error('Kampanye tidak ditemukan');
       const k = kRes.rows[0];
       const firstRec = await client.query(
-        `SELECT nama, email, data_variabel FROM kampanye_penerima WHERE kampanye_id = $1 ORDER BY nomor_baris ASC LIMIT 1`,
-        [params.id]
+        `SELECT nama, email, data_variabel FROM kampanye_penerima WHERE kampanye_id = $1 AND organisasi_id = $2 ORDER BY nomor_baris ASC LIMIT 1`,
+        [params.id, user.organisasi_id]
       );
       const r = firstRec.rows[0];
       const vars: Record<string, string> = {
@@ -232,10 +232,10 @@ export async function PATCH(
   if (d.action === 'launch' || d.action === 'resume') {
     if (d.action === 'launch' && d.dijadwalkan_pada) {
       await runWithUserRls(user, async (client) => {
-        await client.query(
-          `UPDATE kampanye SET status = 'terjadwal', dijadwalkan_pada = $1, langkah_terakhir = 5 WHERE kampanye_id = $2`,
-          [new Date(d.dijadwalkan_pada!), params.id]
-        );
+      await client.query(
+        `UPDATE kampanye SET status = 'terjadwal', dijadwalkan_pada = $1, langkah_terakhir = 5 WHERE kampanye_id = $2 AND organisasi_id = $3`,
+        [new Date(d.dijadwalkan_pada!), params.id, user.organisasi_id]
+      );
       });
       return NextResponse.json({ success: true, status: 'terjadwal' });
     }
@@ -261,15 +261,15 @@ export async function PATCH(
 
   if (d.action === 'pause') {
     await runWithUserRls(user, async (client) => {
-      await client.query(`UPDATE kampanye SET status = 'dijeda' WHERE kampanye_id = $1`, [params.id]);
+      await client.query(`UPDATE kampanye SET status = 'dijeda' WHERE kampanye_id = $1 AND organisasi_id = $2`, [params.id, user.organisasi_id]);
     });
     return NextResponse.json({ success: true, status: 'dijeda' });
   }
 
   if (d.action === 'cancel') {
     await runWithUserRls(user, async (client) => {
-      await client.query(`UPDATE kampanye SET status = 'dibatalkan' WHERE kampanye_id = $1`, [
-        params.id,
+      await client.query(`UPDATE kampanye SET status = 'dibatalkan' WHERE kampanye_id = $1 AND organisasi_id = $2`, [
+        params.id, user.organisasi_id
       ]);
     });
     return NextResponse.json({ success: true, status: 'dibatalkan' });
@@ -283,8 +283,8 @@ export async function PATCH(
       await client.query(
         `UPDATE kampanye_penerima
          SET email = $1, status = 'menunggu', alasan_status = NULL
-         WHERE penerima_id = $2 AND kampanye_id = $3`,
-        [d.email_baru!.toLowerCase().trim(), d.penerima_id, params.id]
+         WHERE penerima_id = $2 AND kampanye_id = $3 AND organisasi_id = $4`,
+        [d.email_baru!.toLowerCase().trim(), d.penerima_id, params.id, user.organisasi_id]
       );
       return dispatchCampaignBatch(client, {
         kampanyeId: params.id,
@@ -298,8 +298,8 @@ export async function PATCH(
   if (d.action === 'retry_one' && d.penerima_id) {
     const result = await runWithUserRls(user, async (client) => {
       await client.query(
-        `UPDATE kampanye_penerima SET status = 'menunggu', alasan_status = NULL WHERE penerima_id = $1 AND kampanye_id = $2`,
-        [d.penerima_id, params.id]
+        `UPDATE kampanye_penerima SET status = 'menunggu', alasan_status = NULL WHERE penerima_id = $1 AND kampanye_id = $2 AND organisasi_id = $3`,
+        [d.penerima_id, params.id, user.organisasi_id]
       );
       return dispatchCampaignBatch(client, {
         kampanyeId: params.id,
@@ -313,8 +313,8 @@ export async function PATCH(
   if (d.action === 'retry_all_failed') {
     const result = await runWithUserRls(user, async (client) => {
       await client.query(
-        `UPDATE kampanye_penerima SET status = 'menunggu', alasan_status = NULL WHERE kampanye_id = $1 AND status = 'gagal'`,
-        [params.id]
+        `UPDATE kampanye_penerima SET status = 'menunggu', alasan_status = NULL WHERE kampanye_id = $1 AND organisasi_id = $2 AND status = 'gagal'`,
+        [params.id, user.organisasi_id]
       );
       return dispatchCampaignBatch(client, {
         kampanyeId: params.id,
@@ -326,7 +326,7 @@ export async function PATCH(
 
   // save_step
   const updated = await runWithUserRls(user, async (client) => {
-    const curRes = await client.query(`SELECT * FROM kampanye WHERE kampanye_id = $1`, [params.id]);
+    const curRes = await client.query(`SELECT * FROM kampanye WHERE kampanye_id = $1 AND organisasi_id = $2`, [params.id, user.organisasi_id]);
     if (curRes.rows.length === 0) return null;
     const cur = curRes.rows[0];
 
@@ -336,18 +336,39 @@ export async function PATCH(
       const dvRes = await client.query(
         `SELECT dv.versi_id FROM dokumen doc
          JOIN dokumen_versi dv ON dv.dokumen_id = doc.dokumen_id AND dv.nomor_versi = doc.versi_aktif
-         WHERE doc.dokumen_id = $1`,
-        [d.dokumen_id]
+         WHERE doc.dokumen_id = $1 AND doc.organisasi_id = $2`,
+        [d.dokumen_id, user.organisasi_id]
       );
       nextVersiId = dvRes.rows[0]?.versi_id || null;
     } else if (d.dokumen_id === null) {
       nextVersiId = null;
     }
 
+    if (d.pengirim_id && d.pengirim_id !== cur.pengirim_id) {
+      const pVerify = await client.query(
+        `SELECT pengirim_id FROM pengirim WHERE pengirim_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+        [d.pengirim_id, user.organisasi_id]
+      );
+      if (pVerify.rows.length === 0) {
+        throw new Error('Pengirim tidak ditemukan atau bukan milik organisasi Anda');
+      }
+    }
+
+    if (d.template_id && d.template_id !== cur.template_id) {
+      const tVerify = await client.query(
+        `SELECT template_id FROM template_email WHERE template_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+        [d.template_id, user.organisasi_id]
+      );
+      if (tVerify.rows.length === 0) {
+        throw new Error('Template tidak ditemukan atau bukan milik organisasi Anda');
+      }
+    }
+
     if (d.pemetaan_kolom && cur.impor_id) {
-      await client.query(`UPDATE impor_file SET pemetaan_kolom = $1 WHERE impor_id = $2`, [
+      await client.query(`UPDATE impor_file SET pemetaan_kolom = $1 WHERE impor_id = $2 AND organisasi_id = $3`, [
         JSON.stringify(d.pemetaan_kolom),
         cur.impor_id,
+        user.organisasi_id,
       ]);
     }
 

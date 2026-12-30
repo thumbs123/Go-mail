@@ -19,8 +19,8 @@ export async function GET(
       `SELECT a.*, k.nama AS kampanye_nama
        FROM acara a
        LEFT JOIN kampanye k ON k.kampanye_id = a.kampanye_id
-       WHERE a.acara_id = $1`,
-      [params.id]
+       WHERE a.acara_id = $1 AND a.organisasi_id = $2`,
+      [params.id, user.organisasi_id]
     );
 
     if (acaraRes.rows.length === 0) return null;
@@ -28,9 +28,9 @@ export async function GET(
     const kehadiranRes = await client.query(
       `SELECT kehadiran_id, kode_peserta, nama_peserta, dipindai_oleh, dipindai_pada
        FROM kehadiran
-       WHERE acara_id = $1
+       WHERE acara_id = $1 AND organisasi_id = $2
        ORDER BY dipindai_pada DESC`,
-      [params.id]
+      [params.id, user.organisasi_id]
     );
 
     return {
@@ -96,8 +96,9 @@ export async function PATCH(
     }
 
     values.push(params.id);
+    values.push(user.organisasi_id);
     const res = await client.query(
-      `UPDATE acara SET ${fields.join(', ')} WHERE acara_id = $${idx} RETURNING *`,
+      `UPDATE acara SET ${fields.join(', ')} WHERE acara_id = $${idx} AND organisasi_id = $${idx + 1} RETURNING *`,
       values
     );
 

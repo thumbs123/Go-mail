@@ -8,17 +8,24 @@ export async function POST(request: NextRequest) {
   const expectedSecret = process.env.CRON_SECRET || '';
   const isCron = Boolean(expectedSecret && cronSecret === expectedSecret);
 
+  let orgFilter = '';
+  let orgParams: unknown[] = [];
+
   if (!isCron) {
     const guard = await requireFitur('kirim', 'kelola');
     if (guard instanceof NextResponse) return guard;
+    // Authenticated mode: only process user's org
+    orgFilter = ' AND organisasi_id = $1';
+    orgParams = [guard.user.organisasi_id];
   }
 
   const dueRes = await query(
     `SELECT kampanye_id, organisasi_id
      FROM kampanye
-     WHERE status = 'terjadwal' AND dijadwalkan_pada <= NOW() AND deleted_at IS NULL
+     WHERE status = 'terjadwal' AND dijadwalkan_pada <= NOW() AND deleted_at IS NULL${orgFilter}
      ORDER BY dijadwalkan_pada ASC
-     LIMIT 20`
+     LIMIT 20`,
+    orgParams
   );
 
   const results = [];

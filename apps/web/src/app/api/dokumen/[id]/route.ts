@@ -79,8 +79,8 @@ export async function GET(
        LEFT JOIN dokumen_versi dv
          ON dv.dokumen_id = d.dokumen_id AND dv.nomor_versi = d.versi_aktif
        LEFT JOIN berkas b ON b.berkas_id = dv.berkas_latar_id
-       WHERE d.dokumen_id = $1 AND d.deleted_at IS NULL`,
-      [params.id]
+       WHERE d.dokumen_id = $1 AND d.organisasi_id = $2 AND d.deleted_at IS NULL`,
+      [params.id, user.organisasi_id]
     );
 
     if (dokRes.rows.length === 0) return null;
@@ -111,9 +111,10 @@ export async function GET(
       `SELECT kp.nama, kp.email, kp.data_variabel
        FROM kampanye_penerima kp
        JOIN kampanye k ON k.kampanye_id = kp.kampanye_id
-       WHERE k.deleted_at IS NULL
+       WHERE k.organisasi_id = $1 AND k.deleted_at IS NULL
        ORDER BY kp.created_at DESC
-       LIMIT 30`
+       LIMIT 30`,
+      [user.organisasi_id]
     );
 
     return {
@@ -169,11 +170,21 @@ export async function PATCH(
        FROM dokumen d
        LEFT JOIN dokumen_versi dv
          ON dv.dokumen_id = d.dokumen_id AND dv.nomor_versi = d.versi_aktif
-       WHERE d.dokumen_id = $1 AND d.deleted_at IS NULL`,
-      [params.id]
+       WHERE d.dokumen_id = $1 AND d.organisasi_id = $2 AND d.deleted_at IS NULL`,
+      [params.id, user.organisasi_id]
     );
     if (dokRes.rows.length === 0) return null;
     const current = dokRes.rows[0];
+
+    if (d.berkas_latar_id) {
+      const bCheck = await client.query(
+        `SELECT berkas_id FROM berkas WHERE berkas_id = $1 AND organisasi_id = $2`,
+        [d.berkas_latar_id, user.organisasi_id]
+      );
+      if (bCheck.rows.length === 0) {
+        throw new Error('Berkas latar tidak ditemukan atau bukan milik organisasi Anda');
+      }
+    }
 
     // Buat versi baru bila sebelumnya sudah diterbitkan dan sekarang diterbitkan lagi,
     // atau gunakan versi aktif yang masih draf untuk auto-save tanpa mengotori riwayat versi.
@@ -298,9 +309,9 @@ export async function DELETE(
     const res = await client.query(
       `UPDATE dokumen
        SET deleted_at = NOW(), updated_at = NOW()
-       WHERE dokumen_id = $1 AND deleted_at IS NULL
+       WHERE dokumen_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL
        RETURNING dokumen_id, nama`,
-      [params.id]
+      [params.id, user.organisasi_id]
     );
     if (res.rows.length === 0) return null;
     await catatAudit(client, {

@@ -24,7 +24,9 @@ export async function GET() {
               (SELECT COUNT(*)::int FROM kehadiran kh WHERE kh.acara_id = a.acara_id) AS jumlah_hadir
        FROM acara a
        LEFT JOIN kampanye k ON k.kampanye_id = a.kampanye_id
-       ORDER BY a.created_at DESC`
+       WHERE a.organisasi_id = $1
+       ORDER BY a.created_at DESC`,
+      [user.organisasi_id]
     );
     return res.rows;
   });
@@ -53,6 +55,16 @@ export async function POST(request: NextRequest) {
   const tokenPindai = randomBytes(16).toString('hex');
 
   const created = await runWithUserRls(user, async (client) => {
+    if (parsed.data.kampanye_id) {
+      const kCheck = await client.query(
+        `SELECT kampanye_id FROM kampanye WHERE kampanye_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+        [parsed.data.kampanye_id, user.organisasi_id]
+      );
+      if (kCheck.rows.length === 0) {
+        throw new Error('Kampanye tidak ditemukan atau bukan milik organisasi Anda');
+      }
+    }
+
     const res = await client.query(
       `INSERT INTO acara (
          organisasi_id, kampanye_id, nama, lokasi, mulai_pada, selesai_pada, token_pindai, status

@@ -55,6 +55,11 @@ export async function getAuthenticatedUser(): Promise<AuthUser | null> {
     };
   }
 
+  // Admin pusat should not have org membership (defense-in-depth)
+  if (row.is_admin_pusat && row.organisasi_id) {
+    return null;
+  }
+
   if (!row.organisasi_id || row.organisasi_status === 'nonaktif') {
     return null;
   }
@@ -66,8 +71,8 @@ export async function getAuthenticatedUser(): Promise<AuthUser | null> {
     domain_utama: row.domain_utama,
     email: row.email,
     nama: row.nama,
-    peran: row.is_admin_pusat ? 'admin_pusat' : (row.peran as PeranPengguna),
-    is_admin_pusat: row.is_admin_pusat,
+    peran: row.peran as PeranPengguna,
+    is_admin_pusat: false,
     is_2fa_enabled: row.is_2fa_enabled,
   };
 }
