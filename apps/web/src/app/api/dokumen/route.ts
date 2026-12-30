@@ -27,8 +27,9 @@ export async function GET() {
        FROM dokumen d
        LEFT JOIN dokumen_versi dv
          ON dv.dokumen_id = d.dokumen_id AND dv.nomor_versi = d.versi_aktif
-       WHERE d.deleted_at IS NULL
-       ORDER BY d.updated_at DESC`
+       WHERE d.organisasi_id = $1 AND d.deleted_at IS NULL
+       ORDER BY d.updated_at DESC`,
+      [user.organisasi_id]
     );
     return res.rows;
   });

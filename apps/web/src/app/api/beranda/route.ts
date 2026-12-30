@@ -21,7 +21,9 @@ export async function GET() {
          COUNT(*) FILTER (WHERE status = 'gagal' AND updated_at >= NOW() - INTERVAL '30 days')::int AS gagal_30,
          COUNT(*) FILTER (WHERE dibuka_pada IS NOT NULL AND terkirim_pada >= NOW() - INTERVAL '30 days')::int AS dibuka_30,
          COUNT(*) FILTER (WHERE diklik_pada IS NOT NULL AND terkirim_pada >= NOW() - INTERVAL '30 days')::int AS diklik_30
-       FROM kampanye_penerima`
+       FROM kampanye_penerima
+       WHERE organisasi_id = $1`,
+      [user.organisasi_id]
     );
 
     const docRes = await client.query(
@@ -30,7 +32,8 @@ export async function GET() {
          COUNT(DISTINCT kampanye_id)::int AS jumlah_kampanye,
          COALESCE(SUM(jumlah_verifikasi), 0)::int AS total_verifikasi
        FROM dokumen_terbit
-       WHERE created_at >= NOW() - INTERVAL '30 days'`
+       WHERE organisasi_id = $1 AND created_at >= NOW() - INTERVAL '30 days'`,
+      [user.organisasi_id]
     );
 
     const dailyRes = await client.query(
@@ -38,9 +41,10 @@ export async function GET() {
               COALESCE(SUM(CASE WHEN kp.status = 'terkirim' THEN 1 ELSE 0 END), 0)::int AS terkirim,
               COALESCE(SUM(CASE WHEN kp.dibuka_pada IS NOT NULL THEN 1 ELSE 0 END), 0)::int AS dibuka
        FROM generate_series(CURRENT_DATE - INTERVAL '29 days', CURRENT_DATE, INTERVAL '1 day') d
-       LEFT JOIN kampanye_penerima kp ON DATE(kp.terkirim_pada) = d::date
+       LEFT JOIN kampanye_penerima kp ON DATE(kp.terkirim_pada) = d::date AND kp.organisasi_id = $1
        GROUP BY d::date
-       ORDER BY d::date ASC`
+       ORDER BY d::date ASC`,
+      [user.organisasi_id]
     );
 
     const pengirimRes = await client.query(
@@ -49,8 +53,9 @@ export async function GET() {
        FROM pengirim p
        LEFT JOIN pengirim_pemakaian_harian h
          ON h.pengirim_id = p.pengirim_id AND h.tanggal = CURRENT_DATE
-       WHERE p.deleted_at IS NULL
-       ORDER BY p.created_at ASC`
+       WHERE p.organisasi_id = $1 AND p.deleted_at IS NULL
+       ORDER BY p.created_at ASC`,
+      [user.organisasi_id]
     );
 
     const kampanyeRes = await client.query(
@@ -59,9 +64,10 @@ export async function GET() {
               p.email AS pengirim_email
        FROM kampanye k
        LEFT JOIN pengirim p ON p.pengirim_id = k.pengirim_id
-       WHERE k.deleted_at IS NULL
+       WHERE k.organisasi_id = $1 AND k.deleted_at IS NULL
        ORDER BY k.created_at DESC
-       LIMIT 5`
+       LIMIT 5`,
+      [user.organisasi_id]
     );
 
     const perhatian: { jenis: string; pesan: string; tautan: string; labelAksi: string }[] = [];

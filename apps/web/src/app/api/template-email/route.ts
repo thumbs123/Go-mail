@@ -29,8 +29,9 @@ export async function GET(request: NextRequest) {
               d.nama AS dokumen_nama, d.jenis AS dokumen_jenis
        FROM template_email t
        LEFT JOIN dokumen d ON d.dokumen_id = t.dokumen_id AND d.deleted_at IS NULL
-       WHERE t.deleted_at IS NULL
-       ORDER BY t.updated_at DESC`
+       WHERE t.organisasi_id = $1 AND t.deleted_at IS NULL
+       ORDER BY t.updated_at DESC`,
+      [user.organisasi_id]
     );
     return res.rows;
   });
@@ -73,6 +74,16 @@ export async function POST(request: NextRequest) {
   );
 
   const created = await runWithUserRls(user, async (client) => {
+    if (d.dokumen_id) {
+      const dCheck = await client.query(
+        `SELECT dokumen_id FROM dokumen WHERE dokumen_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+        [d.dokumen_id, user.organisasi_id]
+      );
+      if (dCheck.rows.length === 0) {
+        throw new Error('Dokumen tidak ditemukan atau bukan milik organisasi Anda');
+      }
+    }
+
     const res = await client.query(
       `INSERT INTO template_email (
          organisasi_id, dokumen_id, nama, kategori, subjek, isi_teks,
@@ -120,11 +131,21 @@ export async function PATCH(request: NextRequest) {
   );
 
   const updated = await runWithUserRls(user, async (client) => {
+    if (d.dokumen_id) {
+      const dCheck = await client.query(
+        `SELECT dokumen_id FROM dokumen WHERE dokumen_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+        [d.dokumen_id, user.organisasi_id]
+      );
+      if (dCheck.rows.length === 0) {
+        throw new Error('Dokumen tidak ditemukan atau bukan milik organisasi Anda');
+      }
+    }
+
     const res = await client.query(
       `UPDATE template_email
        SET nama = $1, kategori = $2, subjek = $3, isi_teks = $4,
            variabel_terdeteksi = $5, dokumen_id = $6
-       WHERE template_id = $7 AND deleted_at IS NULL
+       WHERE template_id = $7 AND organisasi_id = $8 AND deleted_at IS NULL
        RETURNING *`,
       [
         d.nama.trim(),
@@ -134,6 +155,7 @@ export async function PATCH(request: NextRequest) {
         variabel,
         d.dokumen_id || null,
         d.template_id,
+        user.organisasi_id,
       ]
     );
     return res.rows[0] || null;
@@ -157,7 +179,10 @@ export async function DELETE(request: NextRequest) {
   }
 
   await runWithUserRls(user, async (client) => {
-    await client.query(`UPDATE template_email SET deleted_at = NOW() WHERE template_id = $1`, [id]);
+    await client.query(
+      `UPDATE template_email SET deleted_at = NOW() WHERE template_id = $1 AND organisasi_id = $2`,
+      [id, user.organisasi_id]
+    );
   });
 
   return NextResponse.json({ success: true });

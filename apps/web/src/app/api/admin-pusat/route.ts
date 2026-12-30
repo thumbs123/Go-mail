@@ -168,12 +168,20 @@ export async function POST(request: NextRequest) {
     const org = orgRes.rows[0];
 
     const existingU = await client.query(
-      `SELECT pengguna_id FROM pengguna WHERE LOWER(email) = $1 LIMIT 1`,
+      `SELECT pengguna_id, is_admin_pusat, deleted_at FROM pengguna WHERE LOWER(email) = $1 LIMIT 1`,
       [adminEmail]
     );
     let adminUserId: string;
     if (existingU.rows.length > 0) {
-      adminUserId = existingU.rows[0].pengguna_id;
+      const existing = existingU.rows[0];
+      if (existing.is_admin_pusat) {
+        throw new Error('Akun admin pusat tidak dapat ditambahkan sebagai anggota organisasi');
+      }
+      if (existing.deleted_at) {
+        throw new Error('Akun pengguna sudah dihapus');
+      }
+      adminUserId = existing.pengguna_id;
+      // Existing user: ignore admin_password (they keep their own password)
     } else {
       const uRes = await client.query(
         `INSERT INTO pengguna (email, nama, password_hash)
@@ -243,6 +251,13 @@ export async function PATCH(request: NextRequest) {
       values.push(d.status);
     }
     if (d.paket_id !== undefined) {
+      const pkCheck = await client.query(
+        `SELECT paket_id FROM paket WHERE paket_id = $1`,
+        [d.paket_id]
+      );
+      if (pkCheck.rows.length === 0) {
+        throw new Error('Paket tidak ditemukan');
+      }
       fields.push(`paket_id = $${idx++}`);
       values.push(d.paket_id);
     }

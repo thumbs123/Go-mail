@@ -28,8 +28,9 @@ export async function GET(request: NextRequest) {
        FROM kampanye k
        LEFT JOIN pengirim p ON p.pengirim_id = k.pengirim_id
        LEFT JOIN dokumen d ON d.dokumen_id = k.dokumen_id
-       WHERE k.deleted_at IS NULL
-       ORDER BY k.created_at DESC`
+       WHERE k.organisasi_id = $1 AND k.deleted_at IS NULL
+       ORDER BY k.created_at DESC`,
+      [user.organisasi_id]
     );
     return res.rows;
   });
@@ -78,8 +79,8 @@ export async function POST(request: NextRequest) {
     if (parsed.data.template_id) {
       const tRes = await client.query(
         `SELECT template_id, nama, subjek, isi_teks, dokumen_id
-         FROM template_email WHERE template_id = $1 AND deleted_at IS NULL`,
-        [parsed.data.template_id]
+         FROM template_email WHERE template_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+        [parsed.data.template_id, user.organisasi_id]
       );
       templateRow = tRes.rows[0] || null;
     }
@@ -89,8 +90,8 @@ export async function POST(request: NextRequest) {
       const dvRes = await client.query(
         `SELECT dv.versi_id FROM dokumen d
          JOIN dokumen_versi dv ON dv.dokumen_id = d.dokumen_id AND dv.nomor_versi = d.versi_aktif
-         WHERE d.dokumen_id = $1`,
-        [templateRow.dokumen_id]
+         WHERE d.dokumen_id = $1 AND d.organisasi_id = $2`,
+        [templateRow.dokumen_id, user.organisasi_id]
       );
       versiId = dvRes.rows[0]?.versi_id || null;
     }

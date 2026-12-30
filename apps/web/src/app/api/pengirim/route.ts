@@ -80,8 +80,9 @@ export async function GET() {
        FROM pengirim p
        LEFT JOIN pengirim_pemakaian_harian h
          ON h.pengirim_id = p.pengirim_id AND h.tanggal = CURRENT_DATE
-       WHERE p.deleted_at IS NULL
-       ORDER BY p.created_at ASC`
+       WHERE p.organisasi_id = $1 AND p.deleted_at IS NULL
+       ORDER BY p.created_at ASC`,
+      [user.organisasi_id]
     );
 
     const org = await client.query(
@@ -209,8 +210,8 @@ export async function PATCH(request: NextRequest) {
   if (d.action === 'delete') {
     await runWithUserRls(user, async (client) => {
       await client.query(
-        `UPDATE pengirim SET deleted_at = NOW(), status = 'nonaktif' WHERE pengirim_id = $1`,
-        [d.pengirim_id]
+        `UPDATE pengirim SET deleted_at = NOW(), status = 'nonaktif' WHERE pengirim_id = $1 AND organisasi_id = $2`,
+        [d.pengirim_id, user.organisasi_id]
       );
     });
     return NextResponse.json({ success: true });
@@ -220,8 +221,8 @@ export async function PATCH(request: NextRequest) {
     const targetEmail = d.email_uji || user.email;
     const result = await runWithUserRls(user, async (client) => {
       const sRes = await client.query(
-        `SELECT * FROM pengirim WHERE pengirim_id = $1 AND deleted_at IS NULL`,
-        [d.pengirim_id]
+        `SELECT * FROM pengirim WHERE pengirim_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+        [d.pengirim_id, user.organisasi_id]
       );
       if (sRes.rows.length === 0) throw new Error('Pengirim tidak ditemukan');
       const s = sRes.rows[0];
@@ -263,8 +264,8 @@ export async function PATCH(request: NextRequest) {
   // Update pengaturan pengirim
   const updated = await runWithUserRls(user, async (client) => {
     const sRes = await client.query(
-      `SELECT * FROM pengirim WHERE pengirim_id = $1 AND deleted_at IS NULL`,
-      [d.pengirim_id]
+      `SELECT * FROM pengirim WHERE pengirim_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+      [d.pengirim_id, user.organisasi_id]
     );
     if (sRes.rows.length === 0) return null;
     const prev = sRes.rows[0];

@@ -19,8 +19,8 @@ export async function GET(
     const res = await client.query(
       `SELECT berkas_id, nama_asli, mime_type, path_penyimpanan
        FROM berkas
-       WHERE berkas_id = $1`,
-      [params.id]
+       WHERE berkas_id = $1 AND organisasi_id = $2`,
+      [params.id, user.organisasi_id]
     );
     return res.rows[0] || null;
   });

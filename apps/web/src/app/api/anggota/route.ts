@@ -33,7 +33,7 @@ export async function GET() {
               p.email, p.nama, p.last_login_at
        FROM keanggotaan k
        JOIN pengguna p ON p.pengguna_id = k.pengguna_id
-       WHERE p.deleted_at IS NULL
+       WHERE k.organisasi_id = $1 AND p.deleted_at IS NULL
        ORDER BY
          CASE k.peran
            WHEN 'admin_organisasi' THEN 1
@@ -41,7 +41,8 @@ export async function GET() {
            WHEN 'pengirim' THEN 3
            ELSE 4
          END,
-         p.nama ASC`
+         p.nama ASC`,
+      [user.organisasi_id]
     );
 
     const undanganRes = await client.query(
@@ -49,9 +50,11 @@ export async function GET() {
               p.nama AS pengundang_nama
        FROM undangan u
        LEFT JOIN pengguna p ON p.pengguna_id = u.diundang_oleh
-       WHERE u.diterima_pada IS NULL
+       WHERE u.organisasi_id = $1
+         AND u.diterima_pada IS NULL
          AND u.kedaluwarsa_pada > NOW()
-       ORDER BY u.created_at DESC`
+       ORDER BY u.created_at DESC`,
+      [user.organisasi_id]
     );
 
     return {
@@ -90,20 +93,29 @@ export async function POST(request: NextRequest) {
 
   const result = await runWithUserRls(user, async (client) => {
     const existingMember = await client.query(
-      `SELECT k.keanggotaan_id, k.status
+      `SELECT k.keanggotaan_id, k.status, p.is_admin_pusat
        FROM keanggotaan k
        JOIN pengguna p ON p.pengguna_id = k.pengguna_id
-       WHERE LOWER(p.email) = $1`,
-      [email]
+       WHERE k.organisasi_id = $1 AND LOWER(p.email) = $2`,
+      [user.organisasi_id, email]
     );
     if (existingMember.rows.length > 0) {
       return { error: 'Email tersebut sudah terdaftar sebagai anggota organisasi ini.', status: 409 as const };
     }
 
+    // Check if inviting an admin_pusat account
+    const adminCheck = await client.query(
+      `SELECT pengguna_id FROM pengguna WHERE LOWER(email) = $1 AND is_admin_pusat = true AND deleted_at IS NULL`,
+      [email]
+    );
+    if (adminCheck.rows.length > 0) {
+      return { error: 'Akun admin pusat tidak dapat diundang ke organisasi', status: 400 as const };
+    }
+
     // Batalkan undangan lama yang belum diterima untuk email sama
     await client.query(
-      `DELETE FROM undangan WHERE LOWER(email) = $1 AND diterima_pada IS NULL`,
-      [email]
+      `DELETE FROM undangan WHERE organisasi_id = $1 AND LOWER(email) = $2 AND diterima_pada IS NULL`,
+      [user.organisasi_id, email]
     );
 
     const ins = await client.query(
@@ -174,9 +186,9 @@ export async function PATCH(request: NextRequest) {
       const res = await client.query(
         `UPDATE undangan
          SET token_hash = $1, kedaluwarsa_pada = NOW() + INTERVAL '7 days'
-         WHERE undangan_id = $2 AND diterima_pada IS NULL
+         WHERE undangan_id = $2 AND organisasi_id = $3 AND diterima_pada IS NULL
          RETURNING undangan_id, email, peran`,
-        [tokenHash, d.undangan_id]
+        [tokenHash, d.undangan_id, user.organisasi_id]
       );
       if (res.rows.length === 0) {
         return { error: 'Undangan tidak ditemukan', status: 404 as const };
@@ -187,8 +199,8 @@ export async function PATCH(request: NextRequest) {
 
     if (d.aksi === 'batalkan_undangan' && d.undangan_id) {
       const res = await client.query(
-        `DELETE FROM undangan WHERE undangan_id = $1 AND diterima_pada IS NULL RETURNING email`,
-        [d.undangan_id]
+        `DELETE FROM undangan WHERE undangan_id = $1 AND organisasi_id = $2 AND diterima_pada IS NULL RETURNING email`,
+        [d.undangan_id, user.organisasi_id]
       );
       if (res.rows.length === 0) {
         return { error: 'Undangan tidak ditemukan', status: 404 as const };
@@ -213,8 +225,8 @@ export async function PATCH(request: NextRequest) {
       `SELECT k.keanggotaan_id, k.pengguna_id, k.peran, k.status, p.email, p.nama
        FROM keanggotaan k
        JOIN pengguna p ON p.pengguna_id = k.pengguna_id
-       WHERE k.keanggotaan_id = $1`,
-      [d.keanggotaan_id]
+       WHERE k.keanggotaan_id = $1 AND k.organisasi_id = $2`,
+      [d.keanggotaan_id, user.organisasi_id]
     );
     if (memRes.rows.length === 0) {
       return { error: 'Anggota tidak ditemukan', status: 404 as const };

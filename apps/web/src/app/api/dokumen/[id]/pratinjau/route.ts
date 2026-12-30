@@ -29,8 +29,8 @@ export async function GET(
        JOIN dokumen_versi dv
          ON dv.dokumen_id = d.dokumen_id AND dv.nomor_versi = d.versi_aktif
        LEFT JOIN berkas b ON b.berkas_id = dv.berkas_latar_id
-       WHERE d.dokumen_id = $1 AND d.deleted_at IS NULL`,
-      [params.id]
+       WHERE d.dokumen_id = $1 AND d.organisasi_id = $2 AND d.deleted_at IS NULL`,
+      [params.id, user.organisasi_id]
     );
     if (dokRes.rows.length === 0) return null;
     const dok = dokRes.rows[0];

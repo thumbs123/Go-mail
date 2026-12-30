@@ -46,7 +46,15 @@ export async function POST(
   }
 
   const result = await runWithUserRls(user, async (client) => {
-    const supRes = await client.query(`SELECT email FROM daftar_tekan`);
+    const kCheck = await client.query(
+      `SELECT kampanye_id FROM kampanye WHERE kampanye_id = $1 AND organisasi_id = $2 AND deleted_at IS NULL`,
+      [params.id, user.organisasi_id]
+    );
+    if (kCheck.rows.length === 0) {
+      throw new Error('Kampanye tidak ditemukan');
+    }
+
+    const supRes = await client.query(`SELECT email FROM daftar_tekan WHERE organisasi_id = $1`, [user.organisasi_id]);
     const suppressed = new Set(supRes.rows.map((r) => String(r.email).toLowerCase()));
 
     const seen = new Set<string>();
@@ -123,7 +131,7 @@ export async function POST(
     );
     const impor = imporRes.rows[0];
 
-    await client.query(`DELETE FROM kampanye_penerima WHERE kampanye_id = $1`, [params.id]);
+    await client.query(`DELETE FROM kampanye_penerima WHERE kampanye_id = $1 AND organisasi_id = $2`, [params.id, user.organisasi_id]);
 
     for (const vr of validRows) {
       await client.query(
@@ -145,8 +153,8 @@ export async function POST(
     await client.query(
       `UPDATE kampanye
        SET impor_id = $1, total_penerima = $2, total_terkirim = 0, total_gagal = 0
-       WHERE kampanye_id = $3`,
-      [impor.impor_id, validRows.length, params.id]
+       WHERE kampanye_id = $3 AND organisasi_id = $4`,
+      [impor.impor_id, validRows.length, params.id, user.organisasi_id]
     );
 
     return { impor, total_valid: validRows.length };
